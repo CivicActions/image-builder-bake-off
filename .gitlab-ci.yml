@@ -1,0 +1,151 @@
+# Image builder bake-off: kaniko vs buildah vs buildx (kubernetes driver) vs BuildKit daemonless.
+# One pipeline = one repetition. Start pipelines with scripts/run-reps.sh (API-triggered only).
+#
+# Stage flow per repetition:
+#   reset            wipe each tool's local cache (+ buildx: scale the builder up = its cold start)
+#   cold             first build, empty local cache and a fresh registry cache ref (RUN_ID)
+#   warm-nochange    identical rebuild
+#   warm-codechange  app source changed (late layer)
+#   warm-depchange   dependency manifest changed (early/mid layer)
+#   inspect          image size/layer count of every pushed image
+#   .post            scale the buildx builder back to 0
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "api" || $CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "trigger"
+
+stages: [reset, cold, warm-nochange, warm-codechange, warm-depchange, inspect]
+
+variables:
+  REP: "0"
+  RUN_ID: $CI_PIPELINE_ID
+  # Comma-separated subset of tools to run.
+  TOOLS: "kaniko,buildah,buildkit-dl,buildx"
+  REMOTE_CACHE: "true"
+  # Docker Hub base images (FROM) and job images come through Google's public Docker Hub mirror
+  # (no auth, no Docker Hub rate limits from the cluster's shared egress IP). The group Dependency
+  # Proxy would be the GitLab-native alternative, but it was not enabled for the test group.
+  BASE_PREFIX: mirror.gcr.io/library
+  GIT_DEPTH: "1"
+
+default:
+  timeout: 60m
+  # Retry infrastructure failures only (e.g. transient helper image pulls), never build failures.
+  retry:
+    max: 2
+    when: [runner_system_failure, stuck_or_timeout_failure, scheduler_failure, api_failure, runner_external_dependency_failure]
+
+.build:
+  # One tool failing must not skip later stages for the other tools.
+  allow_failure: true
+  parallel:
+    matrix:
+      - IMAGE: [small, large]
+  dependencies: []
+  script:
+    - export SCENARIO=$CI_JOB_STAGE
+    - sh scripts/build-$TOOL.sh
+  artifacts:
+    when: always
+    expire_in: 90 days
+    paths: [metrics/]
+
+.reset:
+  stage: reset
+  allow_failure: true
+  dependencies: []
+  variables:
+    SCENARIO: reset
+    IMAGE: all
+  script:
+    - sh scripts/build-$TOOL.sh
+  artifacts:
+    when: always
+    expire_in: 90 days
+    paths: [metrics/]
+
+.kaniko:
+  tags: [bakeoff-kaniko]
+  image:
+    name: ghcr.io/osscontainertools/kaniko:v1.29.2-debug
+    entrypoint: [""]
+  variables: {TOOL: kaniko}
+  rules:
+    - if: $TOOLS =~ /(^|,)kaniko(,|$)/
+
+.buildah:
+  tags: [bakeoff-buildah]
+  image:
+    name: quay.io/buildah/stable:v1.46.1
+    entrypoint: [""]
+  # Pod runs as UID 1000, which has no home directory in the runner helper image (git needs one).
+  variables: {TOOL: buildah, HOME: /tmp}
+  rules:
+    - if: $TOOLS =~ /(^|,)buildah(,|$)/
+
+.buildkit-dl:
+  tags: [bakeoff-buildkit-dl]
+  image:
+    name: mirror.gcr.io/moby/buildkit:v0.35.1-rootless
+    entrypoint: [""]
+  # Pod runs as UID 1000, which has no home directory in the runner helper image (git needs one).
+  variables: {TOOL: buildkit-dl, HOME: /tmp}
+  rules:
+    - if: $TOOLS =~ /(^|,)buildkit-dl(,|$)/
+
+.buildx:
+  tags: [bakeoff-buildx]
+  image:
+    name: mirror.gcr.io/library/docker:29-cli
+    entrypoint: [""]
+  variables: {TOOL: buildx}
+  rules:
+    - if: $TOOLS =~ /(^|,)buildx(,|$)/
+
+kaniko:reset: {extends: [.reset, .kaniko]}
+buildah:reset: {extends: [.reset, .buildah]}
+buildx:reset: {extends: [.reset, .buildx]}
+
+kaniko:cold: {extends: [.build, .kaniko], stage: cold}
+kaniko:warm-nochange: {extends: [.build, .kaniko], stage: warm-nochange}
+kaniko:warm-codechange: {extends: [.build, .kaniko], stage: warm-codechange}
+kaniko:warm-depchange: {extends: [.build, .kaniko], stage: warm-depchange}
+
+buildah:cold: {extends: [.build, .buildah], stage: cold}
+buildah:warm-nochange: {extends: [.build, .buildah], stage: warm-nochange}
+buildah:warm-codechange: {extends: [.build, .buildah], stage: warm-codechange}
+buildah:warm-depchange: {extends: [.build, .buildah], stage: warm-depchange}
+
+buildkit-dl:cold: {extends: [.build, .buildkit-dl], stage: cold}
+buildkit-dl:warm-nochange: {extends: [.build, .buildkit-dl], stage: warm-nochange}
+buildkit-dl:warm-codechange: {extends: [.build, .buildkit-dl], stage: warm-codechange}
+buildkit-dl:warm-depchange: {extends: [.build, .buildkit-dl], stage: warm-depchange}
+
+buildx:cold: {extends: [.build, .buildx], stage: cold}
+buildx:warm-nochange: {extends: [.build, .buildx], stage: warm-nochange}
+buildx:warm-codechange: {extends: [.build, .buildx], stage: warm-codechange}
+buildx:warm-depchange: {extends: [.build, .buildx], stage: warm-depchange}
+
+inspect:
+  stage: inspect
+  tags: [bakeoff-buildx]
+  image: mirror.gcr.io/library/alpine:3.22
+  when: always
+  script:
+    - sh scripts/inspect.sh
+  artifacts:
+    when: always
+    expire_in: 90 days
+    paths: [metrics/inspect.jsonl]
+
+buildx:scale-down:
+  stage: .post
+  tags: [bakeoff-buildx]
+  image: mirror.gcr.io/library/alpine:3.22
+  dependencies: []
+  rules:
+    - if: $TOOLS =~ /(^|,)buildx(,|$)/
+      when: always
+  script:
+    - wget -qO /usr/local/bin/kubectl https://dl.k8s.io/release/v1.35.0/bin/linux/amd64/kubectl
+    - chmod +x /usr/local/bin/kubectl
+    - kubectl -n imagebakeoff scale statefulset bakeoff0 --replicas=0

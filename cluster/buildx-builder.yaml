@@ -1,0 +1,73 @@
+# Persistent rootless BuildKit builder for the buildx kubernetes driver.
+# Matches what `docker buildx create --driver kubernetes --node bakeoff0` generates (buildx
+# v0.39 driver/kubernetes/manifest), plus a pd-ssd storage class and fsGroup, which the driver
+# can't set. buildx reuses an existing StatefulSet with this name and doesn't modify it.
+# Scaled to 0 when idle; CI scales it up (see scripts/build-buildx.sh).
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: bakeoff0
+  namespace: imagebakeoff
+  labels:
+    app: bakeoff0
+spec:
+  replicas: 0
+  serviceName: buildkitd
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels:
+      app: bakeoff0
+  persistentVolumeClaimRetentionPolicy:
+    whenScaled: Retain
+    whenDeleted: Retain
+  template:
+    metadata:
+      labels:
+        app: bakeoff0
+      annotations:
+        cluster-autoscaler.kubernetes.io/safe-to-evict: "false"
+    spec:
+      nodeSelector:
+        cloud.google.com/compute-class: Balanced
+      securityContext:
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: buildkitd
+          image: moby/buildkit:v0.35.1-rootless
+          args: ["--oci-worker-no-process-sandbox"]
+          securityContext:
+            # Required on Autopilot. See cluster/probes/results.txt.
+            seccompProfile: {type: Unconfined}
+            appArmorProfile: {type: Unconfined}
+          resources:
+            requests: {cpu: "4", memory: 16Gi, ephemeral-storage: 2Gi}
+            limits: {cpu: "4", memory: 16Gi, ephemeral-storage: 2Gi}
+          startupProbe:
+            exec: {command: [buildctl, debug, workers]}
+            failureThreshold: 24
+            periodSeconds: 5
+            timeoutSeconds: 5
+          readinessProbe:
+            exec: {command: [buildctl, debug, workers]}
+            failureThreshold: 3
+            periodSeconds: 30
+            timeoutSeconds: 60
+          livenessProbe:
+            exec: {command: [buildctl, debug, workers]}
+            failureThreshold: 3
+            periodSeconds: 30
+            timeoutSeconds: 60
+          volumeMounts:
+            - name: buildkitd
+              mountPath: /home/user/.local/share/buildkit
+  volumeClaimTemplates:
+    - metadata:
+        name: buildkitd
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: premium-rwo
+        resources:
+          requests:
+            storage: 50Gi

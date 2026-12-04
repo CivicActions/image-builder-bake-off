@@ -1,0 +1,37 @@
+# Shared Helm values for the 4 temporary bake-off runners (chart gitlab/gitlab-runner 0.95.1).
+# Each runner also gets runners/<profile>.yaml, which holds the runner TOML (pod security, volumes).
+# Runner tokens come from the bakeoff-runner-<profile> Secrets (created by scripts/deploy.sh from .env).
+gitlabUrl: https://gitlab.example.com/
+# glrt- runners are created in the GitLab UI. Keep them registered across helm upgrades.
+unregisterRunners: false
+# One job at a time per runner: the cache PVCs are RWO, and serializing keeps measurements free of
+# contention within a tool. Different tools still run in parallel.
+concurrent: 1
+checkInterval: 3
+# Autopilot's maximum (it silently lowers the chart default of 3600).
+terminationGracePeriodSeconds: 600
+rbac:
+  create: true
+  # Minimum permissions for the kubernetes executor, scoped to imagebakeoff.
+  rules:
+    - resources: ["events"]
+      verbs: ["list", "watch"]
+    - resources: ["pods"]
+      verbs: ["create", "delete", "get", "list", "watch"]
+    - resources: ["pods/attach", "pods/exec"]
+      verbs: ["get", "create", "patch", "delete"]
+    - resources: ["pods/log"]
+      verbs: ["get", "list"]
+    - resources: ["secrets"]
+      verbs: ["create", "delete", "get", "update"]
+    - resources: ["serviceaccounts"]
+      verbs: ["get"]
+    - resources: ["services"]
+      verbs: ["create", "get"]
+    - resources: ["configmaps"]
+      verbs: ["create", "delete", "get", "update"]
+serviceAccount:
+  create: true
+resources:
+  requests: {cpu: 100m, memory: 256Mi}
+  limits: {cpu: 100m, memory: 256Mi}

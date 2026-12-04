@@ -1,0 +1,30 @@
+# Kaniko runner (tag bakeoff-kaniko). Kaniko runs as UID 0 in an unprivileged container with
+# Autopilot's default seccomp and AppArmor profiles. Local cache: bakeoff-kaniko-cache PVC.
+runners:
+  secret: bakeoff-runner-kaniko
+  config: |
+    [[runners]]
+      [runners.kubernetes]
+        namespace = "imagebakeoff"
+        image = "alpine:3.22"
+        poll_timeout = 900
+        cpu_request = "4"
+        cpu_limit = "4"
+        memory_request = "16Gi"
+        memory_limit = "16Gi"
+        ephemeral_storage_request = "8Gi"
+        ephemeral_storage_limit = "8Gi"
+        # Autopilot caps a pod at 10Gi ephemeral storage in total (build + helper).
+        helper_ephemeral_storage_request = "1Gi"
+        helper_ephemeral_storage_limit = "1Gi"
+        helper_cpu_request = "250m"
+        helper_cpu_limit = "250m"
+        helper_memory_request = "512Mi"
+        helper_memory_limit = "512Mi"
+        [runners.kubernetes.node_selector]
+          "cloud.google.com/compute-class" = "Balanced"
+        [runners.kubernetes.pod_annotations]
+          "cluster-autoscaler.kubernetes.io/safe-to-evict" = "false"
+        [[runners.kubernetes.volumes.pvc]]
+          name = "bakeoff-kaniko-cache"
+          mount_path = "/bakeoff-cache"

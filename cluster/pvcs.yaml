@@ -1,0 +1,28 @@
+# Persistent bake-off resources. Everything is namespaced to imagebakeoff.
+# Apply: kubectl apply -f cluster/
+---
+# Local cache volumes for the job-pod builders. RWO, so each runner uses concurrent=1.
+# premium-rwo = pd-ssd, WaitForFirstConsumer (binds in the zone of the first job pod).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: bakeoff-kaniko-cache
+  namespace: imagebakeoff
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: premium-rwo
+  resources:
+    requests:
+      storage: 50Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: bakeoff-buildah-cache
+  namespace: imagebakeoff
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: premium-rwo
+  resources:
+    requests:
+      storage: 50Gi

@@ -1,0 +1,48 @@
+# BuildKit daemonless runner (tag bakeoff-buildkit-dl). Rootless (UID 1000) with seccomp and
+# AppArmor Unconfined, which Autopilot requires (cluster/probes/results.txt). BuildKit state is an
+# emptyDir that lives only for the job, so this runner has no persistent local cache.
+runners:
+  secret: bakeoff-runner-buildkit-dl
+  config: |
+    [[runners]]
+      [runners.feature_flags]
+        FF_USE_ADVANCED_POD_SPEC_CONFIGURATION = true
+      [runners.kubernetes]
+        namespace = "imagebakeoff"
+        image = "alpine:3.22"
+        poll_timeout = 900
+        cpu_request = "4"
+        cpu_limit = "4"
+        memory_request = "16Gi"
+        memory_limit = "16Gi"
+        ephemeral_storage_request = "8Gi"
+        ephemeral_storage_limit = "8Gi"
+        # Autopilot caps a pod at 10Gi ephemeral storage in total (build + helper).
+        helper_ephemeral_storage_request = "1Gi"
+        helper_ephemeral_storage_limit = "1Gi"
+        helper_cpu_request = "250m"
+        helper_cpu_limit = "250m"
+        helper_memory_request = "512Mi"
+        helper_memory_limit = "512Mi"
+        [runners.kubernetes.node_selector]
+          "cloud.google.com/compute-class" = "Balanced"
+        [runners.kubernetes.pod_annotations]
+          "cluster-autoscaler.kubernetes.io/safe-to-evict" = "false"
+        [runners.kubernetes.pod_security_context]
+          run_as_user = 1000
+          run_as_group = 1000
+          fs_group = 1000
+        # The image's VOLUME is unusable on COS (nosuid,nodev), so give BuildKit an explicit emptyDir.
+        [[runners.kubernetes.volumes.empty_dir]]
+          name = "buildkit-state"
+          mount_path = "/home/user/.local/share/buildkit"
+        [[runners.kubernetes.pod_spec]]
+          name = "unconfined-build-container"
+          patch_type = "strategic"
+          patch = '''
+            containers:
+              - name: build
+                securityContext:
+                  seccompProfile: {type: Unconfined}
+                  appArmorProfile: {type: Unconfined}
+          '''

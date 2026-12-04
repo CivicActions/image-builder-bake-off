@@ -1,0 +1,28 @@
+# buildx client runner (tag bakeoff-buildx). Job pods are thin docker CLI clients that drive the
+# persistent BuildKit StatefulSet (cluster/buildx-builder.yaml) through the bakeoff-buildx
+# ServiceAccount. Default security profile, small resources: the 4 vCPU / 16Gi is on the builder.
+runners:
+  secret: bakeoff-runner-buildx
+  config: |
+    [[runners]]
+      [runners.kubernetes]
+        namespace = "imagebakeoff"
+        image = "alpine:3.22"
+        poll_timeout = 900
+        service_account = "bakeoff-buildx"
+        cpu_request = "1"
+        cpu_limit = "1"
+        memory_request = "2Gi"
+        memory_limit = "2Gi"
+        ephemeral_storage_request = "4Gi"
+        ephemeral_storage_limit = "4Gi"
+        helper_ephemeral_storage_request = "1Gi"
+        helper_ephemeral_storage_limit = "1Gi"
+        helper_cpu_request = "250m"
+        helper_cpu_limit = "250m"
+        helper_memory_request = "512Mi"
+        helper_memory_limit = "512Mi"
+        [runners.kubernetes.node_selector]
+          "cloud.google.com/compute-class" = "Balanced"
+        [runners.kubernetes.pod_annotations]
+          "cluster-autoscaler.kubernetes.io/safe-to-evict" = "false"

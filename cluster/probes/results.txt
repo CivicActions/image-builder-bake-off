@@ -1,0 +1,27 @@
+Feasibility probes on the test cluster (GKE Autopilot 1.35.8-gke.1796000), 2026-12-02.
+Test Dockerfile: ./Dockerfile (debian:bookworm-slim + apt-get + useradd), no push.
+
+probe                                           admitted  result
+kaniko-root-default                             yes       OK (10s)
+kaniko-root-userns                              yes       container never starts: runc "error mounting proc ... permission denied"
+buildah-root-vfs-chroot-default                 yes       FAIL unshare(CLONE_NEWUSER): Operation not permitted (seccomp)
+buildah-root-overlay-chroot-default             yes       FAIL unshare(CLONE_NEWUSER): Operation not permitted (seccomp)
+buildah-rootless-overlay-chroot-default         yes       FAIL unshare(CLONE_NEWUSER): Operation not permitted (seccomp)
+buildah-rootless-overlay-chroot-seccomponly     yes       FAIL overlay "failed to make mount private": permission denied (AppArmor)
+buildah-rootless-overlay-chroot-unconfined      yes       OK (14s)
+buildah-rootless-overlay-oci-unconfined         yes       FAIL crun: mount proc: Operation not permitted (masked /proc)
+buildah-root-*-userns(-unconfined)              yes       container never starts (as kaniko-root-userns)
+buildkit-rootless-nosandbox-default             yes       FAIL rootlesskit fork/exec /proc/self/exe: operation not permitted (seccomp)
+buildkit-rootless-nosandbox-seccomponly         yes       FAIL rootlesskit "failed to share mount point /": permission denied (AppArmor)
+buildkit-rootless-nosandbox-unconfined          yes       OK (14s)
+buildkit-rootless-sandbox-unconfined            yes       FAIL runc mount proc: operation not permitted (masked /proc)
+buildkit-rootless-*-userns(-unconfined)         yes       container never starts (as kaniko-root-userns)
+
+Conclusions
+- Kaniko: works with Autopilot defaults (UID 0, not privileged, RuntimeDefault seccomp, AppArmor default).
+- Buildah: needs seccomp=Unconfined AND appArmor=Unconfined; works rootless (UID 1000) with native
+  overlay and --isolation=chroot. OCI (crun) isolation is impossible (cannot mount procfs).
+- BuildKit: needs seccomp=Unconfined AND appArmor=Unconfined AND --oci-worker-no-process-sandbox
+  (the exact profile the buildx kubernetes driver uses for rootless=true).
+- hostUsers:false (user namespaces) is admitted by Autopilot but no container can start on its nodes,
+  so the planned *-userns variants were dropped.
